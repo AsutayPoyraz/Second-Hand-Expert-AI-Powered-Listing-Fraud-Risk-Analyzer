@@ -5,8 +5,8 @@
  * API yanıtları ASLA önbelleğe alınmaz (analiz sonuçları kişiye özeldir).
  */
 
-const CACHE = 'ieks-shell-v2.6.0';
-const SHELL = ['/', '/index.html', '/css/style.css', '/js/app.js', '/manifest.webmanifest', '/icon.svg'];
+const CACHE = 'ieks-shell-v2.6.1';
+const SHELL = ['/', '/index.html', '/css/style.css', '/js/app.js', '/js/perceptualHash.js', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', event => {
   event.waitUntil(

@@ -5,10 +5,14 @@ const logger = require('../utils/logger');
 const { buildSystemInstruction, buildFollowupInstruction, buildFollowupQuestion, buildUserParts } = require('./promptBuilder');
 const { GEMINI_RESPONSE_SCHEMA, FOLLOWUP_RESPONSE_SCHEMA, validateReport } = require('../utils/reportSchema');
 const { sanitizeModelText, ANSWER_FALLBACK } = require('../utils/textSanitizer');
+const { detectRiskyPhrases } = require('../utils/riskPhraseDetector');
+const { findSimilarImages } = require('../../frontend/js/perceptualHash');
+const { createMarketDataService, MarketDataError } = require('./marketDataService');
 
 const GEMINI_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta';
 const MODELS_URL = `${GEMINI_BASE_URL}/models`;
 const MODEL_LIST_TTL_MS = 10 * 60 * 1000;
+const marketDataService = createMarketDataService();
 
 class GeminiApiError extends Error {
   constructor(message, { status, code, retriable = false, retryAfterMs = 0 } = {}) {
@@ -281,7 +285,22 @@ function buildRepairContents(contents, rawText, errors) {
  * Tam analiz akışı: prompt kurar, Gemini'yi çağırır (sınırlı retry),
  * şema hatasında bir kez onarım denemesi yapar, sonucu doğrular.
  */
-async function runAnalysis({ apiKey, model, category, name, price, year, km, url, desc, images, signal, onProgress }) {
+async function runAnalysis({
+  apiKey,
+  model,
+  category,
+  name,
+  price,
+  year,
+  km,
+  url,
+  desc,
+  images,
+  imageHashes = [],
+  knownImageHashes = [],
+  signal,
+  onProgress
+}) {
   const progress = stage => onProgress && onProgress(stage);
 
   progress('prepare');
@@ -321,9 +340,11 @@ async function runAnalysis({ apiKey, model, category, name, price, year, km, url
       if (isUserAbort(err)) throw err;
       lastErr = err;
 
-      // url_context desteklenmiyorsa (400) onsuz tekrar dene.
+      // url_context desteklenmiyorsa (400) onsuz tekrar dene. Deneme sayısını
+      // geri al: GEMINI_MAX_RETRIES=0 olsa bile bu düzeltme denemesi yapılmalı.
       if (err.code === 'BAD_REQUEST' && tools.length > 1 && attempt === 0) {
         tools.length = 1;
+        attempt -= 1;
         continue;
       }
 
@@ -334,6 +355,7 @@ async function runAnalysis({ apiKey, model, category, name, price, year, km, url
         searchSkippedReason =
           'Google araması (grounding) bu API anahtarı için kullanılamıyor (kota/plan). Analiz arama yapılmadan sürdürüldü.';
         tools.length = 0;
+        attempt -= 1; // araçsız deneme için ücretsiz tur
         progress('search_skipped');
         logger.warn({ job: true }, 'Arama kotası yok; analiz aramasız sürdürülüyor');
         continue;
@@ -400,6 +422,12 @@ async function runAnalysis({ apiKey, model, category, name, price, year, km, url
     );
   }
   report = check.normalized;
+  report._riskli_ifadeler = detectRiskyPhrases(desc);
+  report._foto_tekrar_uyarilari = findSimilarImages(imageHashes, knownImageHashes);
+  report._foto_tekrar_durumu =
+    Array.isArray(images) && images.length > 0 && imageHashes.length !== images.length
+      ? 'unavailable'
+      : 'complete';
 
   const groundingMeta = cand.groundingMetadata || {};
   const chunks = (groundingMeta.groundingChunks || []).map(c => c && c.web).filter(Boolean);
@@ -436,6 +464,48 @@ async function runAnalysis({ apiKey, model, category, name, price, year, km, url
     sources.push({ uri: uri.slice(0, 2048), title: title || uri });
   }
 
+  let liveMarketData;
+  try {
+    liveMarketData = await marketDataService.getPriceSummary(
+      { productName: name, model: name, category, year, km },
+      { signal }
+    );
+  } catch (err) {
+    if (signal && signal.aborted) throw userAbortError();
+    if (!(err instanceof MarketDataError)) throw err;
+    logger.warn({ code: err.code }, 'Canlı fiyat verisi alınamadı; Gemini tahmini kullanılacak');
+    liveMarketData = {
+      available: false,
+      message: err.code === 'MARKET_DATA_TIMEOUT'
+        ? 'Canlı fiyat kaynağı zaman aşımına uğradı; değerlendirme Gemini tahminiyle sınırlıdır.'
+        : 'Canlı fiyat kaynağına erişilemedi; değerlendirme Gemini tahminiyle sınırlıdır.'
+    };
+  }
+
+  const geminiRangeValues = (report.piyasa_verisi.ortalama_ikinci_el_araligi.match(/\d[\d.,]*/g) || [])
+    .map(value => Number(value.replace(/\./g, '').replace(',', '.')))
+    .filter(value => Number.isFinite(value) && value > 0)
+    .slice(0, 2);
+  const geminiEstimate = geminiRangeValues.length === 2
+    ? (geminiRangeValues[0] + geminiRangeValues[1]) / 2
+    : geminiRangeValues[0] || null;
+
+  if (liveMarketData.available) {
+    const differencePercent = geminiEstimate
+      ? Math.round(((liveMarketData.median - geminiEstimate) / geminiEstimate) * 1000) / 10
+      : null;
+    liveMarketData.geminiEstimate = geminiEstimate;
+    liveMarketData.differencePercent = differencePercent;
+    liveMarketData.comparison = differencePercent === null
+      ? 'Gemini tahminiyle karşılaştırılacak sayısal aralık bulunamadı.'
+      : differencePercent === 0
+        ? 'Gerçek veri medyanı ve Gemini tahmini aynı seviyede.'
+        : `Gerçek veri medyanı, Gemini tahmininin %${String(Math.abs(differencePercent)).replace('.', ',')} ${
+            differencePercent < 0 ? 'altında' : 'üstünde'
+          }.`;
+  }
+  report.piyasa_verisi.gercek_piyasa_verisi = liveMarketData;
+
   const usage = data && data.usageMetadata
     ? {
         promptTokens: data.usageMetadata.promptTokenCount || 0,
@@ -453,7 +523,8 @@ async function runAnalysis({ apiKey, model, category, name, price, year, km, url
     searchSkippedReason: searchSkipped ? searchSkippedReason : null,
     model,
     usage,
-    photoCount: Array.isArray(images) ? images.length : 0
+    photoCount: Array.isArray(images) ? images.length : 0,
+    imageHashes
   };
 }
 
@@ -647,6 +718,14 @@ async function runFollowup({
 
       if (check.valid) {
         report = check.normalized;
+        if (previousReport) {
+          report._riskli_ifadeler = previousReport._riskli_ifadeler || [];
+          report._foto_tekrar_uyarilari = previousReport._foto_tekrar_uyarilari || [];
+          report._foto_tekrar_durumu = previousReport._foto_tekrar_durumu || 'complete';
+          if (previousReport.piyasa_verisi && previousReport.piyasa_verisi.gercek_piyasa_verisi) {
+            report.piyasa_verisi.gercek_piyasa_verisi = previousReport.piyasa_verisi.gercek_piyasa_verisi;
+          }
+        }
 
         // Arama durumu ilk analizden devralınır; takip turunda arama yapılmadı.
         if (!searchPerformed) {
@@ -740,6 +819,7 @@ async function listAvailableModels(apiKey) {
 module.exports = {
   runAnalysis,
   runFollowup,
+  setMarketDataProvider: provider => marketDataService.setProvider(provider),
   selectFollowupImages,
   listAvailableModels,
   invalidateModelCache,

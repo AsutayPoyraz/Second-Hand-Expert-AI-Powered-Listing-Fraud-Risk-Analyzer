@@ -134,6 +134,7 @@ function startJob(job) {
   job.status = 'running';
 
   job.timer = setTimeout(() => {
+    job.timedOut = true;
     job.cancelReason = 'İşlem zaman aşımına uğradı.';
     job.controller.abort();
   }, config.jobTimeoutMs);
@@ -155,7 +156,20 @@ function startJob(job) {
     })
     .catch(err => {
       if (isUserAbort(err)) {
-        finish(job, 'cancelled', { type: 'cancelled', reason: job.cancelReason || null });
+        // Zaman aşımı kullanıcı iptali değildir: sessizce "iptal edildi" göstermek
+        // yerine hata olarak raporlanır. Aksi hâlde arayüzde hiçbir mesaj çıkmaz.
+        if (job.timedOut) {
+          logger.error({ jobId: job.id, code: 'JOB_TIMEOUT' }, 'Analiz zaman aşımına uğradı');
+          finish(job, 'error', {
+            type: 'error',
+            error: {
+              message: 'Analiz zaman aşımına uğradı. Daha az fotoğrafla veya daha kısa açıklamayla tekrar deneyin.',
+              code: 'JOB_TIMEOUT'
+            }
+          });
+        } else {
+          finish(job, 'cancelled', { type: 'cancelled', reason: job.cancelReason || null });
+        }
       } else {
         logger.error({ err: { message: err.message, code: err.code, stack: err.stack }, jobId: job.id }, 'Analiz başarısız');
         finish(job, 'error', {
@@ -225,6 +239,7 @@ function createJob({ clientId, params }) {
     result: null,
     error: null,
     cancelReason: null,
+    timedOut: false,
     createdAt: Date.now(),
     finishedAt: null,
     timer: null,

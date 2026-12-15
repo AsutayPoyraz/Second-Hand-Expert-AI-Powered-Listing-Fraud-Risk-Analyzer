@@ -90,6 +90,10 @@ function showNote(node, text) {
 function hideNote(node) { node.classList.add('hide'); }
 
 /* ================= Sunucu durumu ve model listesi ================= */
+// Sunucu hazır değilken (model listesi alınamadı / API anahtarı yok) "Analiz et"
+// düğmesi kapalı kalmalı. setAnalyzingState(false) bunu ezmemeli.
+let serverReady = true;
+
 async function loadServerInfo() {
   const note = $('serverNote');
   try {
@@ -103,6 +107,7 @@ async function loadServerInfo() {
     const models = Array.isArray(modelsData.models) ? modelsData.models : [];
 
     if (models.length === 0) {
+      serverReady = false;
       $('go').disabled = true;
       showNote(note, '⚠️ Sunucuda kullanılabilir Gemini modeli bulunamadı. .env dosyasındaki GEMINI_ALLOWED_MODELS ayarını kontrol edin.');
       return;
@@ -116,12 +121,16 @@ async function loadServerInfo() {
     let ready = null;
     try { ready = await readyRes.json(); } catch { ready = null; }
     if (!readyRes.ok || !ready || !ready.hasApiKey) {
+      serverReady = false;
+      $('go').disabled = true;
       showNote(note, '⚠️ Gemini API anahtarı tanımlı değil. Aşağıdaki "Gemini API anahtarı" kartından anahtarınızı girip kaydedin; analiz hemen kullanılabilir.');
     } else {
+      serverReady = true;
       hideNote(note);
       $('go').disabled = false;
     }
   } catch (err) {
+    serverReady = false;
     $('go').disabled = true;
     showNote(note, '⚠️ Sunucuya ulaşılamıyor (' + err.message + '). Backend çalışıyor mu? (npm start)');
   }
@@ -297,7 +306,7 @@ loadApiKeyStatus();
 let cat = 'vasita';
 const tabs = Array.from(document.querySelectorAll('.tab'));
 
-function setCat(c) {
+function setCat(c, { save = true } = {}) {
   cat = c;
   tabs.forEach(t => {
     const on = t.dataset.cat === c;
@@ -311,7 +320,7 @@ function setCat(c) {
     ? 'Ön, arka, iki yan, motor bölmesi, bagaj, kapı sütunları, şasi etiketi, kilometre göstergesi, lastikler.'
     : 'Arka, alt, köşeler, vidalar, etiket/seri no/IMEI, ekran açıkken ve kapalıyken.';
   clearFieldErrors();
-  saveDraft();
+  if (save) saveDraft();
 }
 tabs.forEach((t, i) => {
   t.addEventListener('click', () => setCat(t.dataset.cat));
@@ -537,7 +546,10 @@ function addPreviewImages(list) {
   if (!Array.isArray(list) || list.length === 0) return 0;
 
   const maxBase64Chars = Math.ceil((3 * 1024 * 1024 * 4) / 3) + 8;
-  const existing = new Set(images.map(im => im.b64.slice(0, 64)));
+  // Tam base64 metnini karşılaştır: JPEG/PNG dosyalarının ilk 64 karakteri
+  // neredeyse her zaman aynı başlıktır, kısa önekle tekilleştirme farklı
+  // fotoğrafları "yinelenen" sanıp eler.
+  const existing = new Set(images.map(im => im.b64));
   let added = 0;
   let overLimit = false;
 
@@ -551,7 +563,7 @@ function addPreviewImages(list) {
       continue;
     }
 
-    const key = item.data.slice(0, 64);
+    const key = item.data;
     if (existing.has(key)) continue;
     existing.add(key);
 
@@ -689,6 +701,18 @@ function clearFieldErrors() {
   if (n) n.addEventListener('input', () => clearFieldError(f));
 });
 $('kvkk').addEventListener('change', () => clearFieldError('kvkk'));
+// KVKK bağlantısı kapalı <details> içindeki metne gider; tıklanınca paneli aç.
+const kvkkLink = $('kvkkLink');
+if (kvkkLink) {
+  kvkkLink.addEventListener('click', e => {
+    e.preventDefault();
+    const details = $('kvkkText');
+    if (details) {
+      details.open = true;
+      details.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  });
+}
 
 function parseTurkishNumberClient(raw) {
   if (typeof raw !== 'string') return NaN;
@@ -792,7 +816,7 @@ function closeStream() {
 
 function setAnalyzingState(on) {
   analyzing = on;
-  $('go').disabled = on;
+  $('go').disabled = on || !serverReady;
   $('go').textContent = on ? 'Analiz ediliyor…' : 'Analiz et';
   $('cancel').classList.toggle('hide', !on);
 }
@@ -825,13 +849,16 @@ function resetAll() {
   $('apiKeyInput').value = '';
   hideApiKeyNote();
   safeLocalStorageRemove(DRAFT_KEY);
+  if (draftTimer) { clearTimeout(draftTimer); draftTimer = null; }
   clearFieldErrors();
   $('out').innerHTML = '';
   $('compareOut').innerHTML = '';
   hideStatus();
   hideNote($('quotaNote'));
   stopProgress(false);
-  setCat(cat);
+  // setCat varsayılan olarak taslağı yeniden yazar; Temizle sonrası boş taslak
+  // kaydedilmemeli. Bu yüzden kaydetmeyi kapatıyoruz.
+  setCat(cat, { save: false });
   renderThumbs();
 }
 $('resetBtn').onclick = resetAll;
@@ -949,7 +976,10 @@ function stopProgress(ok) {
 $('form').addEventListener('submit', e => e.preventDefault());
 $('go').addEventListener('click', analyze);
 
-function buildPayload() {
+async function buildPayload() {
+  const imageHashes = await Promise.all(
+    images.map(image => window.PerceptualHash.hashImage(image.dataUrl))
+  );
   const payload = {
     category: cat,
     name: $('name').value.trim(),
@@ -958,6 +988,12 @@ function buildPayload() {
     url: $('url').value.trim() || undefined,
     model: $('model').value,
     images: images.map(im => ({ mimeType: im.mimeType, data: im.b64 })),
+    imageHashes,
+    knownImageHashes: historyEntries.flatMap(entry =>
+      (Array.isArray(entry.imageHashes) ? entry.imageHashes : [])
+        .filter(hash => typeof hash === 'string' && /^[a-f0-9]{16}$/i.test(hash))
+        .map(hash => ({ hash, listingName: entry.name || 'Kayıtlı ilan' }))
+    ),
     kvkkOnay: true
   };
   if (cat === 'vasita') {
@@ -994,8 +1030,6 @@ async function analyze() {
     }
   }
 
-  const payload = buildPayload();
-
   invalidateRenders();
   reportCtx = { ask: null, items: [], historyId: null, busy: false, maxFollowups: null };
   const gen = renderGeneration;
@@ -1006,6 +1040,7 @@ async function analyze() {
   startProgress();
 
   try {
+    const payload = await buildPayload();
     const startRes = await fetch('/api/analyze', {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-client-id': CLIENT_ID },
@@ -1155,7 +1190,8 @@ function completeAnalysis(result, maxFollowups) {
     render(result.report, result.sources || [], result.queries || [], result.searchPerformed, {
       savedAt: new Date(),
       model: result.model,
-      usage: result.usage
+      usage: result.usage,
+      imageHashes: result.imageHashes || []
     });
     $('out').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }, 500);
@@ -1219,6 +1255,8 @@ function downloadJson(report, sources) {
 function reportToText(report) {
   const k = report.nihai_karar || {};
   const p = report.piyasa_verisi || {};
+  const live = p.gercek_piyasa_verisi || {};
+  const riskyPhrases = Array.isArray(report._riskli_ifadeler) ? report._riskli_ifadeler : [];
   const lines = [
     `Ürün: ${report.urun_tam_adi || '-'}`,
     `Karar: ${k.durum || '-'} (${k.puan || '-'})`,
@@ -1226,6 +1264,14 @@ function reportToText(report) {
     `İlan fiyatı: ${p.ilan_fiyati || '-'}`,
     `İkinci el aralığı: ${p.ortalama_ikinci_el_araligi || '-'}`,
     `Fiyat durumu: ${p.fiyat_durumu || '-'}`,
+    ...(live.available
+      ? [`Gerçek piyasa medyanı: ${live.median} TL (${live.min}–${live.max} TL)`]
+      : [`Gerçek piyasa verisi: ${live.message || 'Yok; Gemini tahmini kullanıldı.'}`]),
+    '',
+    'Riskli ifadeler:',
+    ...(riskyPhrases.length
+      ? riskyPhrases.map(item => `- ${item.phrase} (${item.level} risk)`)
+      : ['- Riskli kalıp bulunmadı.']),
     '',
     'Kusurlar:',
     ...(report.tespit_edilen_kusurlar_ve_kor_noktalar || []).map(x => `- ${x}`),
@@ -1319,6 +1365,56 @@ function render(d, sources, queries, searchPerformed, meta = {}) {
   marketRows.forEach(([a, b]) => kv.append(el('span', { textContent: a }), el('span', { textContent: b })));
   out.append(section('📊 Piyasa verisi', kv));
 
+  const liveMarket = p.gercek_piyasa_verisi;
+  if (liveMarket) {
+    if (liveMarket.available) {
+      const currency = value => new Intl.NumberFormat('tr-TR', {
+        style: 'currency',
+        currency: 'TRY',
+        maximumFractionDigits: 0
+      }).format(value);
+      const liveRows = [
+        ['Kaynak', liveMarket.source || 'Harici fiyat kaynağı'],
+        ['Karşılaştırılabilir ilan sayısı', String(liveMarket.count)],
+        ['Medyan fiyat', currency(liveMarket.median)],
+        ['Fiyat aralığı', `${currency(liveMarket.min)} – ${currency(liveMarket.max)}`],
+        ['Gemini tahmini', liveMarket.geminiEstimate ? currency(liveMarket.geminiEstimate) : 'Karşılaştırılamadı'],
+        ['Karşılaştırma', liveMarket.comparison || '']
+      ];
+      const liveKv = el('div', { className: 'kv' });
+      liveRows.forEach(([label, value]) => liveKv.append(
+        el('span', { textContent: label }),
+        el('span', { textContent: value })
+      ));
+      out.append(section('💹 Gerçek piyasa karşılaştırması', liveKv));
+    } else {
+      out.append(section('💹 Gerçek piyasa karşılaştırması',
+        el('p', { className: 'warn', textContent: liveMarket.message || 'Fiyat kaynağı verisi yok; Gemini tahmini kullanıldı.' })));
+    }
+  }
+
+  const riskyPhrases = Array.isArray(d._riskli_ifadeler) ? d._riskli_ifadeler : [];
+  out.append(section('🚩 Riskli ifade uyarıları',
+    riskyPhrases.length
+      ? list(riskyPhrases.map(item => `${item.phrase} — ${item.level} risk`))
+      : el('p', { className: 'hint', textContent: 'Belirtilen dolandırıcılık kalıpları bulunmadı.' })));
+
+  const photoWarnings = Array.isArray(d._foto_tekrar_uyarilari) ? d._foto_tekrar_uyarilari : [];
+  const photoStatus = d._foto_tekrar_durumu === 'unavailable'
+    ? 'Fotoğraf hash bilgisi olmadığı için benzerlik taraması yapılamadı.'
+    : photoWarnings.length
+      ? photoWarnings.map(item => {
+          const target = item.similarTo && item.similarTo.type === 'saved'
+            ? `kayıtlı “${item.similarTo.listingName}” ilanıyla`
+            : `Fotoğraf ${item.similarTo ? item.similarTo.imageIndex : '?'} ile`;
+          return `Fotoğraf ${item.imageIndex}, ${target} benzer (hash uzaklığı ${item.distance}/64).`;
+        })
+      : 'Benzer fotoğraf bulunmadı.';
+  out.append(section('🖼️ Fotoğraf tekrarı uyarıları',
+    Array.isArray(photoStatus)
+      ? list(photoStatus)
+      : el('p', { className: d._foto_tekrar_durumu === 'unavailable' ? 'warn' : 'hint', textContent: photoStatus })));
+
   out.append(section('🔍 Kusurlar ve kör noktalar', list(d.tespit_edilen_kusurlar_ve_kor_noktalar)));
   out.append(section('⚠️ Metin çelişkileri ve kronik riskler', list(d.metin_celiskileri_ve_kronik_riskler)));
 
@@ -1352,7 +1448,7 @@ function render(d, sources, queries, searchPerformed, meta = {}) {
       el('pre', { textContent: JSON.stringify(d, null, 2) })
     )));
 
-  activeMeta = { savedAt: meta.savedAt, model: meta.model, usage: meta.usage };
+  activeMeta = { savedAt: meta.savedAt, model: meta.model, usage: meta.usage, imageHashes: meta.imageHashes || [] };
   activeReportCache = d;
   activeSourcesCache = sources || [];
   activeQueriesCache = queries || [];
@@ -1576,6 +1672,9 @@ function saveToHistory(report, sources, queries, searchPerformed, meta = {}) {
     score,
     decision,
     model: meta.model || null,
+    imageHashes: Array.isArray(meta.imageHashes)
+      ? meta.imageHashes
+      : updating && Array.isArray(updating.imageHashes) ? updating.imageHashes : [],
     report,
     sources,
     queries,

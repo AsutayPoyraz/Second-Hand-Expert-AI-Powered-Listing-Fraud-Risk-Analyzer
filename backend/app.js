@@ -126,7 +126,9 @@ function createApp() {
       etag: true,
       maxAge: config.isProduction ? '1h' : 0,
       setHeaders(res, filePath) {
-        if (filePath.endsWith('sw.js') || filePath.endsWith('manifest.webmanifest')) {
+        // HTML kabuğu ve manifest/sw her zaman doğrulanmalı: yoksa yeni sürümde
+        // eski index.html (ve eski JS bağlantıları) 1 saat boyunca servis edilir.
+        if (/\.html$/i.test(filePath) || filePath.endsWith('sw.js') || filePath.endsWith('manifest.webmanifest')) {
           res.setHeader('Cache-Control', 'no-cache');
         }
       }

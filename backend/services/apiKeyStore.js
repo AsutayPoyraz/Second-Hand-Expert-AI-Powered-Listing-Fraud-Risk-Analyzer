@@ -43,11 +43,22 @@ function normalizeUserKey(raw) {
   return key;
 }
 
+// .env.example / .env şablonlarında kalan yer tutucular gerçek anahtar sanılmasın.
+// Aksi hâlde uygulama "anahtar tanımlı" görünür, /api/ready 200 döner ve her
+// analiz Gemini'den INVALID_API_KEY ile başarısız olur.
+const PLACEHOLDER_ENV_KEY_RE =
+  /^(buraya|your[_-]?|replace|change[_-]?me|enter[_-]?|anahtar[_-]?|api[_-]?anahtar)/i;
+
 /** Ortam değişkeninden gelen anahtar için daha gevşek kontrol (test anahtarları kısa olabilir). */
 function normalizeEnvKey(raw) {
   if (typeof raw !== 'string') return '';
   const key = raw.trim();
   if (!key || /[\r\n]/.test(key)) return '';
+  // Boşluk içeren değer HTTP başlığında kullanılamaz; yer tutucudur.
+  if (/\s/.test(key)) return '';
+  if (PLACEHOLDER_ENV_KEY_RE.test(key)) return '';
+  // "BURAYA_YENI_ANAHTARINIZI_YAZIN" gibi yalnızca büyük harf/alt çizgi yer tutucuları.
+  if (/^[A-Z_]+$/.test(key)) return '';
   return key;
 }
 

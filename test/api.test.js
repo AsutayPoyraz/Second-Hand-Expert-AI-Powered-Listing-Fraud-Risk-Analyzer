@@ -189,6 +189,7 @@ global.fetch = async (url, opts = {}) => {
 const { createApp } = require('../backend/app');
 const jobManager = require('../backend/services/jobManager');
 const listingFetcher = require('../backend/services/listingFetcher');
+const { setMarketDataProvider } = require('../backend/services/geminiService');
 const { redactUrl, redactText } = require('../backend/utils/redact');
 
 const originalFetchListingPreview = listingFetcher.fetchListingPreview;
@@ -467,9 +468,55 @@ test('Mutlu yol: iş tamamlanır, rapor ve kaynaklar döner', async () => {
   assert.equal(job.status, 'done');
   assert.equal(job.result.report.urun_tam_adi, GOOD_REPORT.urun_tam_adi);
   assert.equal(job.result.report.nihai_karar.puan, '4/10');
+  assert.deepEqual(job.result.report._riskli_ifadeler, [{ phrase: 'acil satılık', level: 'düşük' }]);
+  assert.equal(job.result.report.piyasa_verisi.gercek_piyasa_verisi.available, false);
+  assert.match(job.result.report.piyasa_verisi.gercek_piyasa_verisi.message, /Gemini tahminiyle sınırlıdır/);
   assert.equal(job.result.sources.length, 1);
   assert.equal(job.result.searchPerformed, true);
   assert.equal(job.result.usage.totalTokens, 300);
+});
+
+test('analiz aynı oturumdaki ve kayıtlı raporlardaki benzer fotoğrafları uyarır', async () => {
+  scenario = 'ok';
+  const image = { mimeType: 'image/jpeg', data: JPEG_B64 };
+  const { body } = await startJob(validPayload({
+    images: [image, image],
+    imageHashes: ['0000000000000000', '0000000000000001'],
+    knownImageHashes: [{ hash: '0000000000000002', listingName: 'Önceki ilan' }]
+  }));
+  const job = await waitForJob(body.jobId, body.token);
+
+  assert.equal(job.status, 'done');
+  assert.equal(job.result.report._foto_tekrar_uyarilari.length, 3);
+  assert.ok(job.result.report._foto_tekrar_uyarilari.some(
+    warning => warning.similarTo.type === 'saved' && warning.similarTo.listingName === 'Önceki ilan'
+  ));
+});
+
+test('kayıtlı fiyat sağlayıcısı verisi medyan, aralık ve Gemini karşılaştırmasına eklenir', async () => {
+  setMarketDataProvider({
+    name: 'Test fiyat kaynağı',
+    getComparablePrices: async query => {
+      assert.equal(query.productName, 'Renault Clio 1.5 dCi 2018');
+      assert.equal(query.year, 2018);
+      return [260_000, 270_000, 300_000];
+    }
+  });
+  try {
+    const { body } = await startJob(validPayload());
+    const job = await waitForJob(body.jobId, body.token);
+    const live = job.result.report.piyasa_verisi.gercek_piyasa_verisi;
+
+    assert.equal(live.available, true);
+    assert.equal(live.source, 'Test fiyat kaynağı');
+    assert.equal(live.median, 270_000);
+    assert.equal(live.min, 260_000);
+    assert.equal(live.max, 300_000);
+    assert.equal(live.geminiEstimate, 250_000);
+    assert.match(live.comparison, /%8 üstünde/);
+  } finally {
+    setMarketDataProvider(null);
+  }
 });
 
 test('SSE: geç bağlanan istemci geçmiş olayları replay alır', async () => {
@@ -510,6 +557,24 @@ test('İptal: SSE iptal edildi olarak işaretlenir, hata değil', async () => {
   const job = await waitForJob(body.jobId, body.token);
   assert.equal(job.status, 'cancelled');
   assert.equal(job.error, null);
+  scenario = 'ok';
+});
+
+test('Zaman aşımı kullanıcı iptali gibi değil hata olarak raporlanır', async () => {
+  scenario = 'slow';
+  const { body } = await startJob(validPayload());
+  const job = jobManager.getJob(body.jobId);
+  assert.ok(job, 'iş bulunamadı');
+
+  // startJob zamanlayıcısının yaptığını taklit et.
+  job.timedOut = true;
+  job.cancelReason = 'İşlem zaman aşımına uğradı.';
+  job.controller.abort();
+
+  const done = await waitForJob(body.jobId, body.token);
+  assert.equal(done.status, 'error');
+  assert.equal(done.error.code, 'JOB_TIMEOUT');
+  assert.equal(done.reason, null);
   scenario = 'ok';
 });
 

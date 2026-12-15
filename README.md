@@ -32,10 +32,27 @@ npm run dev
 Verification:
 
 ```bash
-npm test      # 76 tests (unit + API integration, mocked Gemini)
+npm test      # unit + API integration tests (mocked Gemini)
 npm run lint
 npm run check # lint + test
 ```
+
+## Risk and market-data checks
+
+Analysis reports include Turkish-normalized risky-phrase warnings and perceptual
+photo-duplicate checks. Photo hashes are calculated in the browser, saved with
+the local report history, sent with analysis requests for comparison against
+current and saved listings, and are not retained by the server after the job;
+original photos are not retained for this feature.
+
+Live market pricing is exposed through `createMarketDataService` in
+`backend/services/marketDataService.js`. A provider implements
+`getComparablePrices({ productName, model, category, year, km, signal })` and
+returns comparable prices as numbers or Turkish-formatted strings. Register it
+with `setMarketDataProvider` from `backend/services/geminiService.js`; no
+provider is selected by default. Provider calls use `MARKET_DATA_TIMEOUT_MS`
+and `MARKET_DATA_MAX_RETRIES`, and the report clearly falls back to Gemini's
+estimate when no live prices are available.
 
 Docker:
 

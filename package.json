@@ -8,8 +8,8 @@
   "scripts": {
     "start": "node backend/server.js",
     "dev": "node --watch backend/server.js",
-    "test": "node --test test/validation.test.js test/reportSchema.test.js test/textSanitizer.test.js test/listingFetcher.test.js test/apiKeyStore.test.js test/api.test.js",
-    "test:watch": "node --test --watch test/validation.test.js test/reportSchema.test.js test/textSanitizer.test.js test/listingFetcher.test.js test/apiKeyStore.test.js test/api.test.js",
+    "test": "node --test test/validation.test.js test/reportSchema.test.js test/textSanitizer.test.js test/listingFetcher.test.js test/apiKeyStore.test.js test/riskPhraseDetector.test.js test/perceptualHash.test.js test/marketDataService.test.js test/api.test.js",
+    "test:watch": "node --test --watch test/validation.test.js test/reportSchema.test.js test/textSanitizer.test.js test/listingFetcher.test.js test/apiKeyStore.test.js test/riskPhraseDetector.test.js test/perceptualHash.test.js test/marketDataService.test.js test/api.test.js",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier --write .",

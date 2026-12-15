@@ -17,8 +17,10 @@ const {
   listAvailableModels,
   GeminiApiError,
   isUserAbort,
-  sanitizeUpstreamMessage
+  sanitizeUpstreamMessage,
+  setMarketDataProvider
 } = require('./geminiService');
+const { createMarketDataService, MarketDataError } = require('./marketDataService');
 
 module.exports = {
   GEMINI_RESPONSE_SCHEMA,
@@ -31,6 +33,9 @@ module.exports = {
   buildUserParts,
   runAnalysis,
   runFollowup,
+  setMarketDataProvider,
+  createMarketDataService,
+  MarketDataError,
   listAvailableModels,
   GeminiApiError,
   isUserAbort,

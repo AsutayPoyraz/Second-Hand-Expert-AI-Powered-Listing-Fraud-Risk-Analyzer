@@ -49,6 +49,12 @@ test('validateUrl: özel IPv6/CGNAT ve sondaki nokta kaçışları engellenir', 
     'http://[fc00::1]/',
     'http://[fd12:3456::1]/',
     'http://[fe80::1]/',
+    'http://[2002:7f00:1::]/',
+    'http://[2002::]/',
+    'http://[2001:0:4136:e378:8000:63bf:3fff:fdd2]/',
+    'http://[64:ff9b::7f00:1]/',
+    'http://[2001:db8::1]/',
+    'http://[::7f00:1]/',
     'http://100.64.0.1/',
     'http://169.254.169.254/latest/meta-data',
     'http://2130706433/',
@@ -62,7 +68,9 @@ test('validateUrl: özel IPv6/CGNAT ve sondaki nokta kaçışları engellenir', 
   const allowed = [
     'https://www.sahibinden.com/ilan/123',
     'https://example.com/path?x=1',
-    'http://sub.example.com.tr/'
+    'http://sub.example.com.tr/',
+    'http://[2606:4700:4700::1111]/',
+    'http://[2002:808:808::]/'
   ];
   for (const url of allowed) {
     assert.equal(v.validateUrl(url).ok, true, `${url} reddedilmemeliydi`);
@@ -117,6 +125,8 @@ test('validateAnalyzeRequest: uçtan uca gövde doğrulaması', () => {
   assert.equal(ok.valid, true);
   assert.equal(ok.value.price, 21000);
   assert.equal(ok.value.model, 'gemini-3.5-flash');
+  assert.deepEqual(ok.value.imageHashes, []);
+  assert.deepEqual(ok.value.knownImageHashes, []);
 
   const missing = v.validateAnalyzeRequest({ category: 'vasita', price: '', name: '' });
   assert.equal(missing.valid, false);
@@ -133,6 +143,24 @@ test('validateAnalyzeRequest: uçtan uca gövde doğrulaması', () => {
   const second = v.validateAnalyzeRequest({ category: 'ikinciel', name: 'iPhone 13', price: '15000' });
   assert.equal(second.valid, true);
   assert.equal(second.value.year, undefined);
+});
+
+test('validateAnalyzeRequest: fotoğraf hash listeleri sayıyla ve biçimle eşleşmeli', () => {
+  const payload = {
+    category: 'ikinciel',
+    name: 'Telefon',
+    price: '20000',
+    images: [{ mimeType: 'image/jpeg', data: JPEG_HEAD }],
+    imageHashes: ['0123456789abcdef'],
+    knownImageHashes: [{ hash: 'fedcba9876543210', listingName: 'Önceki ilan' }]
+  };
+  const valid = v.validateAnalyzeRequest(payload);
+  assert.equal(valid.valid, true);
+  assert.equal(valid.value.imageHashes[0], '0123456789abcdef');
+  assert.equal(valid.value.knownImageHashes[0].listingName, 'Önceki ilan');
+
+  assert.equal(v.validateAnalyzeRequest({ ...payload, imageHashes: [] }).valid, false);
+  assert.equal(v.validateAnalyzeRequest({ ...payload, imageHashes: ['not-a-hash'] }).valid, false);
 });
 
 test('validateQuestion: boş, uzun ve bozuk girdiler', () => {

@@ -66,7 +66,9 @@ function startAnalyze(req, res, next) {
         km: value.km,
         url: value.url,
         desc: value.desc,
-        images: value.images
+        images: value.images,
+        imageHashes: value.imageHashes,
+        knownImageHashes: value.knownImageHashes
       }
     });
 

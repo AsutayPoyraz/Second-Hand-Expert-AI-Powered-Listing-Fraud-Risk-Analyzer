@@ -71,6 +71,23 @@ function isPrivateIPv6(ip) {
     return isPrivateIPv4(`${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`);
   }
 
+  // IPv4-uyumlu (kullanımdan kalkmış) ::/96 adresleri; ::7f00:1 gibi.
+  if (h.startsWith('::')) return true;
+
+  // 6to4 (2002::/16): ilk 32 bitte gömülü IPv4 adresi taşır.
+  if (/^2002:(?::|$)/.test(h)) return true;
+  const sixto4 = h.match(/^2002:([0-9a-f]{1,4}):([0-9a-f]{1,4})(?::|$)/);
+  if (sixto4) {
+    const hi = parseInt(sixto4[1], 16);
+    const lo = parseInt(sixto4[2], 16);
+    return isPrivateIPv4(`${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`);
+  }
+
+  // Teredo (2001:0000::/32), NAT64 (64:ff9b::/96), dokümantasyon (2001:db8::/32).
+  if (/^2001:0(?::|$)/.test(h)) return true;
+  if (h.startsWith('64:ff9b:')) return true;
+  if (h.startsWith('2001:db8:')) return true;
+
   if (h.startsWith('fc') || h.startsWith('fd')) return true; // fc00::/7 (ULA)
   if (/^fe[89ab][0-9a-f]?:/.test(h) || h === 'fe80') return true; // fe80::/10 (link-local)
   if (h.startsWith('ff')) return true; // multicast
@@ -259,6 +276,46 @@ function validateImages(raw) {
   return { ok: true, value: out };
 }
 
+function validateImageHashes(raw, imageCount, field, { required = false } = {}) {
+  if (raw === undefined) {
+    return required
+      ? { ok: false, error: `"${field}" bir hash listesi olmalı.` }
+      : { ok: true, value: [] };
+  }
+  if (!Array.isArray(raw)) return { ok: false, error: `"${field}" bir dizi olmalı.` };
+  if (field === 'imageHashes' && raw.length !== imageCount) {
+    return { ok: false, error: `"${field}" fotoğraf sayısıyla eşleşmeli.` };
+  }
+  if (raw.length > (field === 'imageHashes' ? MAX_IMAGES : 160)) {
+    return { ok: false, error: `"${field}" çok fazla öğe içeriyor.` };
+  }
+
+  if (field === 'imageHashes') {
+    if (!raw.every(hash => typeof hash === 'string' && /^[a-f0-9]{16}$/i.test(hash))) {
+      return { ok: false, error: `"${field}" geçerli 16 basamaklı görsel hash değerleri içermeli.` };
+    }
+    return { ok: true, value: raw.map(hash => hash.toLowerCase()) };
+  }
+
+  const known = [];
+  for (const item of raw) {
+    if (
+      !item ||
+      typeof item !== 'object' ||
+      typeof item.hash !== 'string' ||
+      !/^[a-f0-9]{16}$/i.test(item.hash) ||
+      (item.listingName !== undefined && typeof item.listingName !== 'string')
+    ) {
+      return { ok: false, error: `"${field}" geçersiz kayıtlı görsel bilgisi içeriyor.` };
+    }
+    known.push({
+      hash: item.hash.toLowerCase(),
+      listingName: (item.listingName || 'Kayıtlı ilan').trim().slice(0, MAX_NAME_LEN)
+    });
+  }
+  return { ok: true, value: known };
+}
+
 function validateText(raw, { field, label, required, maxLen }) {
   if (raw === undefined || raw === null) {
     if (required) return { ok: false, error: `${label} zorunludur.` };
@@ -335,6 +392,14 @@ function validateAnalyzeRequest(body) {
   const url = push('url', validateUrl(body.url));
   const model = push('model', validateModel(body.model));
   const images = push('images', validateImages(body.images));
+  const imageHashes = push(
+    'imageHashes',
+    validateImageHashes(body.imageHashes, images.value ? images.value.length : 0, 'imageHashes')
+  );
+  const knownImageHashes = push(
+    'knownImageHashes',
+    validateImageHashes(body.knownImageHashes, 0, 'knownImageHashes')
+  );
 
   let year;
   let km;
@@ -354,7 +419,9 @@ function validateAnalyzeRequest(body) {
     price: price.value,
     url: url.value,
     model: model.value,
-    images: images.value
+    images: images.value,
+    imageHashes: imageHashes.value,
+    knownImageHashes: knownImageHashes.value
   };
   if (category === 'vasita') {
     value.year = year.value;
@@ -407,6 +474,7 @@ module.exports = {
   isPrivateOrLocalHost,
   looksLikeImage,
   validateImages,
+  validateImageHashes,
   validateYear,
   validateKm,
   validateAnalyzeRequest,

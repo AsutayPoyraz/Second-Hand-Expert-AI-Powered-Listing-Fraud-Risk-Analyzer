@@ -101,7 +101,7 @@
       </label>
       <details id="kvkkText">
         <summary>KVKK / gizlilik bilgilendirmesi</summary>
-        <p class="hint">Yüklediğiniz fotoğraflar ve ilan bilgileri yalnızca analiz amacıyla işlenir. Fotoğraflar tarayıcıda 1400 px'e küçültülür ve doğrudan sunucu üzerinden Google Gemini API'sine iletilir. Sunucu, fotoğrafları analiz sonrası kalıcı olarak saklamaz; iş kaydı 10 dakika içinde bellekten silinir. Rapor geçmişi yalnızca sizin tarayıcınızda (localStorage) tutulur. Plaka, şasi no, IMEI gibi kişisel verileri fotoğraflardan çıkarmanız önerilir.</p>
+        <p class="hint">Yüklediğiniz fotoğraflar ve ilan bilgileri yalnızca analiz amacıyla işlenir. Fotoğraflar tarayıcıda 1400 px'e küçültülür ve doğrudan sunucu üzerinden Google Gemini API'sine iletilir. Fotoğraf benzerliği için oluşturulan algısal hash'ler ve rapor geçmişi tarayıcınızın localStorage alanında saklanır; eşleşme kontrolü için mevcut ve eski hash'ler analiz isteğiyle sunucuya gönderilir. Sunucu, fotoğrafları ve hash'leri analiz sonrası kalıcı olarak saklamaz; iş kaydı 10 dakika içinde bellekten silinir. Plaka, şasi no, IMEI gibi kişisel verileri fotoğraflardan çıkarmanız önerilir.</p>
       </details>
       <div class="field-err hide" id="err-kvkk"></div>
     </div>
@@ -129,7 +129,7 @@
 
   <section class="card hide" id="historyCard" aria-labelledby="historyTitle">
     <h3 id="historyTitle">🗂️ Rapor geçmişi <span class="hint" id="historyCount"></span></h3>
-    <p class="hint">Son 20 rapor yalnızca bu tarayıcıda saklanır. Karşılaştırmak için en fazla 2 rapor seçin.</p>
+    <p class="hint">Son 20 rapor ve fotoğraf hash'leri yalnızca bu tarayıcıda saklanır. Hash'ler yeni fotoğraflardaki benzerlikleri bulmak için kullanılır. Karşılaştırmak için en fazla 2 rapor seçin.</p>
     <div id="historyList"></div>
     <div style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap">
       <button type="button" class="sec" id="compareBtn" disabled>Seçilenleri karşılaştır</button>
@@ -141,6 +141,7 @@
 
 <noscript><p class="note">Bu uygulama JavaScript gerektirir.</p></noscript>
 
+<script src="js/perceptualHash.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

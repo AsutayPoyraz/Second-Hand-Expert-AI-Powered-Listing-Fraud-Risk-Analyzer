@@ -63,6 +63,22 @@ test('anahtar yokken durum none döner', () => {
   });
 });
 
+test('yer tutucu .env değerleri gerçek anahtar sayılmaz', () => {
+  const placeholders = [
+    'BURAYA_YENI_ANAHTARINIZI_YAZIN',
+    'YOUR_API_KEY_HERE',
+    'REPLACE_ME',
+    'CHANGEME',
+    'buraya anahtarı yazın'
+  ];
+  for (const envKey of placeholders) {
+    const store = createApiKeyStore({ filePath: storeFile('placeholder'), envKey });
+    assert.equal(store.getApiKey(), '', `${envKey} anahtar sanılmamalı`);
+    assert.equal(store.getStatus().configured, false, `${envKey} yapılandırılmış görünmemeli`);
+    assert.equal(store.getStatus().source, 'none');
+  }
+});
+
 test('anahtar kaydedilir, maskelenir ve yeniden başlatmada hatırlanır', async () => {
   const filePath = storeFile('persist');
   const store = createApiKeyStore({ filePath, envKey: '' });

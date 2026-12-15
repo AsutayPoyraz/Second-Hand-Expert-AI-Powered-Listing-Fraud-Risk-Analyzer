@@ -60,7 +60,9 @@ const schema = z.object({
 
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   GEMINI_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
-  GEMINI_MAX_RETRIES: z.coerce.number().int().min(0).max(5).default(2)
+  GEMINI_MAX_RETRIES: z.coerce.number().int().min(0).max(5).default(2),
+  MARKET_DATA_TIMEOUT_MS: z.coerce.number().int().positive().max(120_000).default(10_000),
+  MARKET_DATA_MAX_RETRIES: z.coerce.number().int().min(0).max(5).default(2)
 });
 
 const parsed = schema.safeParse(process.env);
@@ -160,7 +162,9 @@ const config = {
   requestTimeoutMs: env.REQUEST_TIMEOUT_MS,
   logLevel: env.LOG_LEVEL,
   geminiTimeoutMs: env.GEMINI_TIMEOUT_MS,
-  geminiMaxRetries: env.GEMINI_MAX_RETRIES
+  geminiMaxRetries: env.GEMINI_MAX_RETRIES,
+  marketDataTimeoutMs: env.MARKET_DATA_TIMEOUT_MS,
+  marketDataMaxRetries: env.MARKET_DATA_MAX_RETRIES
 };
 
 module.exports = config;
