@@ -4,7 +4,6 @@ An application that uses Gemini to analyze listing information and photos for se
 
 **Architecture:** Node.js/Express backend (Gemini proxy) + static frontend. The API key is kept only on the server and is never sent to the browser. The key can be read from a `.env` file, or entered through the **Gemini API Key** card in the UI and stored persistently.
 
-> ⚠️ **Security note:** Earlier versions of `.env.example` contained a **real Gemini API key**. If that file was ever shared or committed, consider the key compromised. Revoke and regenerate it at [aistudio.google.com/apikey](https://aistudio.google.com/apikey), and store the new key only in `.env`. `.env.example` now contains placeholders only.
 
 ---
 
